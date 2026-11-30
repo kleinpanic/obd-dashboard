@@ -261,6 +261,22 @@ class TestVehicleProfile(unittest.TestCase):
         self.assertEqual(stats["max_speed_ever"], 0)
 
 
+class TestVinModelYear(unittest.TestCase):
+    """decode_vin must map every VIN model-year letter, including 2026+."""
+
+    def test_model_year_2026_decodes(self):
+        """Year code T (position 10) decodes to model year 2026."""
+        import server
+        result = server.decode_vin("JF2GTGGCGT0123456")
+        self.assertEqual(result.get("year"), 2026)
+
+    def test_model_year_2030_decodes(self):
+        """Year code Y (position 10) decodes to model year 2030."""
+        import server
+        result = server.decode_vin("JF2GTGGCGY0123456")
+        self.assertEqual(result.get("year"), 2030)
+
+
 class TestEngineStateDetection(unittest.TestCase):
     """Test RPM threshold logic for engine on/off detection."""
 
