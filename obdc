@@ -10,9 +10,8 @@ import sqlite3
 import time
 import os
 import signal
-import argparse
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime
 
 try:
     import obd
@@ -40,7 +39,7 @@ def get_connection():
         conn = obd.OBD(ports[0], protocol="6", fast=False)
         if conn.is_connected():
             return conn
-    except:
+    except Exception:
         pass
     return None
 
@@ -131,7 +130,7 @@ def cmd_status(args):
             vin = conn.query(obd.commands.VIN)
             if not vin.is_null():
                 result["vehicle"] = {"vin": str(vin.value)}
-        except:
+        except Exception:
             pass
         conn.close()
     
@@ -165,7 +164,7 @@ def cmd_scan(args):
                     "value": float(val.magnitude) if hasattr(val, 'magnitude') and isinstance(val.magnitude, (int, float)) else str(val),
                     "unit": str(val.units) if hasattr(val, 'units') else "",
                 }
-        except:
+        except Exception:
             pass
     
     conn.close()
@@ -228,7 +227,7 @@ def cmd_live(args):
                                 "value": float(val.magnitude) if hasattr(val, 'magnitude') else str(val),
                                 "unit": str(val.units) if hasattr(val, 'units') else "",
                             }
-                    except:
+                    except Exception:
                         pass
             print(json.dumps(data), flush=True)
             time.sleep(interval)
@@ -267,7 +266,7 @@ def cmd_dtc(args):
         resp = conn.query(obd.commands.GET_DTC)
         if not resp.is_null():
             dtcs = [(code, desc) for code, desc in resp.value]
-    except:
+    except Exception:
         pass
     conn.close()
     print(json.dumps({"dtc": dtcs, "count": len(dtcs)}, indent=2))

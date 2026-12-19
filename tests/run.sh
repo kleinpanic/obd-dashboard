@@ -209,12 +209,16 @@ echo "=== Code Quality ==="
 echo -n "Python syntax valid... "
 $PYTHON -m py_compile "$ROOT_DIR/server.py" 2>/dev/null && pass "Python syntax valid" || fail "Syntax" "syntax errors in server.py"
 
-echo -n "No critical lint errors (E9/F63/F7/F82)... "
-if $PYTHON -m flake8 "$ROOT_DIR/server.py" --count --select=E9,F63,F7,F82 --statistics 2>/dev/null | grep -q "^0$"; then
-    pass "No critical lint errors"
+echo -n "No critical lint errors (ruff E9/F)... "
+if command -v ruff >/dev/null 2>&1; then
+    if ruff check "$ROOT_DIR/server.py" "$ROOT_DIR/obdc" --select=E9,F63,F7,F82 --quiet; then
+        pass "No critical lint errors"
+    else
+        LINT=$(ruff check "$ROOT_DIR/server.py" "$ROOT_DIR/obdc" --select=E9,F63,F7,F82 2>&1 | head -5)
+        fail "Lint" "$LINT"
+    fi
 else
-    LINT=$($PYTHON -m flake8 "$ROOT_DIR/server.py" --count --select=E9,F63,F7,F82 2>&1 | head -5)
-    fail "Lint" "$LINT"
+    pass "ruff not installed - skipping critical lint"
 fi
 
 echo -n "Test file exists... "

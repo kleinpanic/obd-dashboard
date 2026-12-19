@@ -1,4 +1,8 @@
--- Vehicle profiles table
+-- OBD Commander database schema.
+-- This mirrors the tables created by server.py's init_db(); the application
+-- creates these at runtime, so this file is reference documentation only.
+
+-- Per-vehicle gauge/profile settings, keyed by VIN.
 CREATE TABLE IF NOT EXISTS vehicle_profiles (
     vin TEXT PRIMARY KEY,
     make TEXT,
@@ -10,34 +14,55 @@ CREATE TABLE IF NOT EXISTS vehicle_profiles (
     normal_temp_min REAL DEFAULT 70,
     normal_temp_max REAL DEFAULT 95,
     warning_temp REAL DEFAULT 105,
-    danger_temp REAL DEFAULT 115,
     low_fuel_warning REAL DEFAULT 25,
     low_fuel_danger REAL DEFAULT 15,
     created_at REAL,
     updated_at REAL
 );
 
--- Session stats (aggregated from sensor_data)
-CREATE TABLE IF NOT EXISTS session_stats (
-    session_id TEXT PRIMARY KEY,
+-- One row per driving session.
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
     vin TEXT,
     start_time REAL,
     end_time REAL,
-    duration_seconds INTEGER,
     distance_km REAL DEFAULT 0,
     max_rpm INTEGER DEFAULT 0,
-    avg_rpm REAL DEFAULT 0,
     max_speed INTEGER DEFAULT 0,
-    avg_speed REAL DEFAULT 0,
-    max_engine_load REAL DEFAULT 0,
-    avg_engine_load REAL DEFAULT 0,
-    max_coolant_temp REAL,
-    fuel_start REAL,
-    fuel_end REAL,
-    fuel_used REAL,
+    avg_fuel REAL DEFAULT 0,
     FOREIGN KEY (vin) REFERENCES vehicle_profiles(vin)
 );
 
--- Create indexes
-CREATE INDEX IF NOT EXISTS idx_session_stats_vin ON session_stats(vin);
-CREATE INDEX IF NOT EXISTS idx_session_stats_start ON session_stats(start_time);
+-- Time-series sensor readings.
+CREATE TABLE IF NOT EXISTS sensor_data (
+    timestamp REAL,
+    session_id TEXT,
+    sensor TEXT,
+    value REAL,
+    unit TEXT,
+    PRIMARY KEY (timestamp, sensor)
+);
+CREATE INDEX IF NOT EXISTS idx_sensor ON sensor_data(sensor);
+CREATE INDEX IF NOT EXISTS idx_session ON sensor_data(session_id);
+CREATE INDEX IF NOT EXISTS idx_timestamp ON sensor_data(timestamp);
+
+-- Diagnostic trouble code history.
+CREATE TABLE IF NOT EXISTS dtc_history (
+    timestamp REAL PRIMARY KEY,
+    code TEXT,
+    description TEXT,
+    cleared INTEGER DEFAULT 0
+);
+
+-- Aggregated lifetime stats per vehicle.
+CREATE TABLE IF NOT EXISTS vehicle_stats (
+    vin TEXT PRIMARY KEY,
+    total_sessions INTEGER DEFAULT 0,
+    total_distance_km REAL DEFAULT 0,
+    total_duration_seconds INTEGER DEFAULT 0,
+    max_rpm_ever INTEGER DEFAULT 0,
+    max_speed_ever INTEGER DEFAULT 0,
+    avg_rpm REAL DEFAULT 0,
+    avg_speed REAL DEFAULT 0,
+    last_session REAL
+);

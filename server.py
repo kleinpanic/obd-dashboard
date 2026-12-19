@@ -11,7 +11,6 @@ import logging
 import sqlite3
 import time
 import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 import threading
 from contextlib import asynccontextmanager
@@ -55,7 +54,7 @@ def load_config():
     if CONFIG_PATH.exists():
         try:
             return json.loads(CONFIG_PATH.read_text())
-        except:
+        except Exception:
             pass
     return DEFAULT_CONFIG.copy()
 
@@ -306,20 +305,40 @@ def get_vehicle_profile(vin):
 
     return {"vin": vin, **decoded, **defaults}
 
-def update_vehicle_profile(vin, **kwargs):
-    """Update vehicle profile fields"""
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
+# Columns that may be updated via update_vehicle_profile(). Column names are
+# interpolated into the SQL string, so they must come from this fixed whitelist
+# (never from request data) to prevent SQL injection; values stay bound params.
+_UPDATABLE_PROFILE_COLUMNS = {
+    "make", "model", "year", "max_rpm", "max_speed", "redline_rpm",
+    "normal_temp_min", "normal_temp_max", "warning_temp",
+    "low_fuel_warning", "low_fuel_danger",
+}
 
+
+def update_vehicle_profile(vin, **kwargs):
+    """Update vehicle profile fields.
+
+    Unknown keys are ignored: callers include POST /api/vehicle, which passes
+    the raw request body straight through, so column names are validated
+    against a whitelist before being used in the UPDATE statement.
+    """
     fields = []
     values = []
     for k, v in kwargs.items():
+        if k not in _UPDATABLE_PROFILE_COLUMNS:
+            logger.warning(f"Ignoring unknown vehicle profile field: {k!r}")
+            continue
         fields.append(f"{k} = ?")
         values.append(v)
+
+    if not fields:
+        return
 
     values.append(time.time())  # updated_at
     values.append(vin)
 
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
     c.execute(f'''
         UPDATE vehicle_profiles
         SET {', '.join(fields)}, updated_at = ?
@@ -448,7 +467,7 @@ def log_sensor(sensor: str, value: float, unit: str):
         )
         conn.commit()
         conn.close()
-    except:
+    except Exception:
         pass
 
 def get_recent_data(sensor: str, minutes: int = 30):
@@ -540,7 +559,7 @@ class OBDManager:
         if self.connection:
             try:
                 self.connection.close()
-            except:
+            except Exception:
                 pass
             self.connected = False
             end_session()
@@ -550,7 +569,7 @@ class OBDManager:
             return False
         try:
             return self.connection.is_connected()
-        except:
+        except Exception:
             return False
 
     def read_key_sensors(self):
@@ -587,7 +606,7 @@ class OBDManager:
                                     session_stats['max_rpm'] = max(session_stats['max_rpm'], int(value))
                                 elif cmd.name == 'SPEED':
                                     session_stats['max_speed'] = max(session_stats['max_speed'], int(value))
-                    except Exception as e:
+                    except Exception:
                         pass
 
         for k, v in self.last_data.items():
@@ -615,7 +634,7 @@ class OBDManager:
                             data[cmd.name] = {"value": value, "unit": unit}
                     else:
                         null_count += 1
-                except:
+                except Exception:
                     null_count += 1
         # Cache all sensors for API endpoint
         if data:
@@ -625,30 +644,12 @@ class OBDManager:
 
     def get_vin(self):
         if not self.connected:
-            return {}
-        data = {}
-        with self.lock:
-            for cmd in self.supported:
-                try:
-                    resp = self.connection.query(cmd)
-                    if not resp.is_null():
-                        val = resp.value
-                        value = float(val.magnitude) if hasattr(val, 'magnitude') and isinstance(val.magnitude, (int, float)) else None
-                        if value is not None:
-                            unit = str(val.units) if hasattr(val, 'units') else ""
-                            data[cmd.name] = {"value": value, "unit": unit}
-                except:
-                    pass
-        return data
-
-    def get_vin(self):
-        if not self.connected:
             return None
         try:
             resp = self.connection.query(obd.commands.VIN)
             if not resp.is_null():
                 return str(resp.value)
-        except:
+        except Exception:
             pass
         return None
 
@@ -660,7 +661,7 @@ class OBDManager:
             if not resp.is_null():
                 self.dtc_codes = [(code, desc) for code, desc in resp.value]
                 return self.dtc_codes
-        except:
+        except Exception:
             pass
         return []
 
@@ -668,9 +669,9 @@ class OBDManager:
         if not self.connected:
             return False
         try:
-            resp = self.connection.query(obd.commands.CLEAR_DTC)
+            self.connection.query(obd.commands.CLEAR_DTC)
             return True
-        except:
+        except Exception:
             return False
 
 obd_manager = OBDManager()
@@ -692,7 +693,7 @@ class ConnectionManager:
         for connection in self.active_connections[:]:
             try:
                 await connection.send_json(message)
-            except:
+            except Exception:
                 self.disconnect(connection)
 
 ws_manager = ConnectionManager()
@@ -1036,9 +1037,9 @@ async def get_logs(limit: int = 100, offset: int = 0):
         lines = LOG_PATH.read_text(errors="replace").splitlines()
         # Only app-level structured entries (skip raw obd library noise)
         app_lines = [
-            l for l in lines
-            if any(tag in l for tag in ("[INFO]", "[WARNING]", "[ERROR]", "[DEBUG]"))
-            and l.strip()
+            ln for ln in lines
+            if any(tag in ln for tag in ("[INFO]", "[WARNING]", "[ERROR]", "[DEBUG]"))
+            and ln.strip()
         ]
         app_lines.reverse()  # newest first
         total = len(app_lines)
@@ -3052,21 +3053,30 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="OBD Commander Car Computer")
     parser.add_argument("--port", "-p", type=int, default=9000)
     parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument(
+        "--headless",
+        action="store_true",
+        help="Suppress the startup banner (used by 'obdc server headless')",
+    )
     args = parser.parse_args()
 
-    print("OBD Commander - Car Computer")
-    print("=" * 40)
+    if not args.headless:
+        print("OBD Commander - Car Computer")
+        print("=" * 40)
 
     if OBD_AVAILABLE:
-        print("Connecting to OBD...")
+        if not args.headless:
+            print("Connecting to OBD...")
         if obd_manager.connect():
-            print(f"✓ Connected! {len(obd_manager.supported)} sensors")
-        else:
+            if not args.headless:
+                print(f"✓ Connected! {len(obd_manager.supported)} sensors")
+        elif not args.headless:
             print("✗ No OBD connection - will retry...")
-    else:
+    elif not args.headless:
         print("✗ OBD library not installed")
 
-    print(f"\nDashboard: http://{args.host}:{args.port}")
-    print("Press Ctrl+C to stop\n")
+    if not args.headless:
+        print(f"\nDashboard: http://{args.host}:{args.port}")
+        print("Press Ctrl+C to stop\n")
 
     uvicorn.run(app, host=args.host, port=args.port, log_level="error")

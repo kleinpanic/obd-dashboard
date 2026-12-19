@@ -26,18 +26,20 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install flake8 pytest
+          pip install ruff pytest
 
-      - name: Lint (critical errors only)
+      - name: Lint (ruff)
+        run: ruff check .
+
+      - name: Shell lint (test harness)
         run: |
-          flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
-          flake8 . --count --exit-zero --max-complexity=10 --max-line-length=100 --statistics
+          bash -n tests/run.sh
+          shellcheck -S warning tests/run.sh
 
-      - name: Unit tests (no server required)
-        run: |
-          pytest tests/test_unit.py -v --tb=short
+      - name: Unit tests (no server/OBD required)
+        run: pytest tests/test_unit.py -v --tb=short
 
-      - name: Integration tests (shell suite)
+      - name: Integration tests (CLI smoke suite, offline)
         run: |
           chmod +x tests/run.sh
           ./tests/run.sh

@@ -4,21 +4,18 @@ Unit tests for OBD Commander — no running server required.
 Tests config, database, session lifecycle, vehicle profiles.
 """
 
-import json
 import sqlite3
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 # Add parent to path so we can import server
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-# We need to redirect DATA_DIR before importing server to avoid
-# writing to the real ~/.local/share/obdc during tests
-import importlib
+# We redirect DATA_DIR / DB_PATH before importing server to avoid
+# writing to the real ~/.local/share/obdc during tests.
 
 
 class TestConfig(unittest.TestCase):
@@ -86,7 +83,7 @@ class TestDatabase(unittest.TestCase):
 
     def test_init_db_creates_all_tables(self):
         """init_db creates sensor_data, sessions, vehicle_profiles, vehicle_stats."""
-        srv = self._patched_server()
+        self._patched_server()
         conn = sqlite3.connect(self.db_path)
         c = conn.cursor()
         c.execute("SELECT name FROM sqlite_master WHERE type='table'")
@@ -504,6 +501,61 @@ class TestAPIIntegration(unittest.TestCase):
             method="POST"
         )
         urllib.request.urlopen(req, timeout=5)
+
+
+class TestVehicleProfileUpdate(unittest.TestCase):
+    """update_vehicle_profile must only touch whitelisted columns."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.tmpdir.name) / "test.db"
+        import server
+        server.DB_PATH = self.db_path
+        server.init_db()
+        self.server = server
+
+    def tearDown(self):
+        self.tmpdir.cleanup()
+
+    def _columns(self):
+        conn = sqlite3.connect(self.db_path)
+        c = conn.cursor()
+        c.execute("PRAGMA table_info(vehicle_profiles)")
+        cols = {row[1] for row in c.fetchall()}
+        conn.close()
+        return cols
+
+    def test_legit_update_persists(self):
+        """A whitelisted column update is written to the row."""
+        vin = "UPDTEST0000001"
+        self.server.get_vehicle_profile(vin)  # create default row
+        self.server.update_vehicle_profile(vin, max_rpm=9500)
+        profile = self.server.get_vehicle_profile(vin)
+        self.assertEqual(profile["max_rpm"], 9500)
+
+    def test_unknown_key_is_ignored_not_injected(self):
+        """A non-whitelisted key is dropped, not interpolated into SQL."""
+        vin = "UPDTEST0000002"
+        self.server.get_vehicle_profile(vin)
+        before = self._columns()
+        # A malicious key would be a SQL-injection vector if interpolated.
+        self.server.update_vehicle_profile(
+            vin, **{"max_rpm = 0, make = (SELECT 1)": "x", "make": "Honda"}
+        )
+        after = self._columns()
+        self.assertEqual(before, after, "schema must be unchanged")
+        profile = self.server.get_vehicle_profile(vin)
+        # The valid key still applied; the malicious key was ignored.
+        self.assertEqual(profile["make"], "Honda")
+        self.assertEqual(profile["max_rpm"], 8000)  # default, untouched
+
+    def test_only_unknown_keys_is_noop(self):
+        """An update with no valid columns does nothing and does not raise."""
+        vin = "UPDTEST0000003"
+        self.server.get_vehicle_profile(vin)
+        self.server.update_vehicle_profile(vin, **{"bogus; DROP TABLE": 1})
+        profile = self.server.get_vehicle_profile(vin)
+        self.assertEqual(profile["max_rpm"], 8000)
 
 
 if __name__ == "__main__":
