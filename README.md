@@ -120,7 +120,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for details.
 ```bash
 ./obdc db stats                # Database statistics
 ./obdc db export               # Export all data as JSON
-./obdc db export --csv         # Export as CSV
+./obdc db export csv           # Export as CSV
 ./obdc db query "SELECT * FROM sensor_data LIMIT 10"
 ./obdc db clear                # Clear all data
 ./obdc db sessions             # List all driving sessions
